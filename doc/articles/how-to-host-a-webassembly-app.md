@@ -9,6 +9,7 @@ uid: Uno.Development.HostWebAssemblyApp
   - [Nginx](#nginx)
   - [Apache](#apache)
   - [Subdirectory hosting](#subdirectory-hosting)
+  - [Content Security Policy](#content-security-policy)
 
 Regardless of the web server (or reverse proxy) software used, the support the following Content (MIME) types are always needed:
 
@@ -55,6 +56,34 @@ dotnet build -f net10.0-browserwasm -p:WasmShellWebAppBasePath=./
 
 > [!NOTE]
 > The relative base path fixes asset loading, but does not configure deep-link fallback. GitHub Pages does not automatically rewrite unknown routes to `index.html`, so refreshing a deep-linked URL can return a 404 unless a Pages-compatible fallback is added.
+
+## Content Security Policy
+
+A published Uno Platform WebAssembly app runs under a Content Security Policy (CSP) that doesn't allow `'unsafe-eval'`. `script-src` needs `'self'` for the app's own scripts and `'wasm-unsafe-eval'` for the .NET runtime, which compiles WebAssembly code:
+
+```http
+Content-Security-Policy: script-src 'self' 'wasm-unsafe-eval'
+```
+
+Uno decodes images in Web Workers created from `blob:` URLs. Under the policy above, `worker-src` falls back to `script-src`, which blocks those workers. Images still load, but they are decoded on the app's main thread, which can make the app less responsive while large images load. To keep decoding in workers, allow `blob:` workers:
+
+```http
+Content-Security-Policy: script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:
+```
+
+A policy with `default-src 'self'` restricts every resource type it doesn't name, so it also needs:
+
+- `connect-src` for each other origin the app downloads from. Images shown from a URL are downloaded with `fetch`, so `connect-src` applies to them, not `img-src`. Fallback fonts for scripts and symbols the app's fonts don't cover (Arabic, Hebrew, CJK and Indic scripts, and math symbols, for example) are downloaded from `https://raw.githubusercontent.com`.
+- `frame-src` for the pages a `WebView2` navigates to.
+- `media-src` for the sources a `MediaPlayerElement` plays.
+
+Some APIs run JavaScript source that the app passes to them as a string. They need `'unsafe-eval'` in `script-src`, and fail with an `EvalError` without it:
+
+- `WebAssemblyRuntime.InvokeJS`
+- `BrowserHtmlElement.ExecuteJavascript` and `BrowserHtmlElement.ExecuteJavascriptAsync`
+- `WebView2.ExecuteScriptAsync`, which evaluates the script in the page the `WebView2` shows. A page shown with `NavigateToString` inherits the app's own policy, so under a strict policy both `ExecuteScriptAsync` and the inline scripts of that HTML are blocked.
+
+Under a strict policy, an app calls its own JavaScript through [JSImport/JSExport](xref:Uno.Wasm.Bootstrap.JSInterop) instead.
 
 ## Nginx
 
